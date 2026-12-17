@@ -1,0 +1,13 @@
+{
+  "name": "shawamekh-weather",
+  "private": true,
+  "type": "module",
+  "description": "Live Al Shawamekh (NCM station 586) weather dashboard, updated every 15 minutes",
+  "scripts": {
+    "collect": "node collector/collect.mjs data/data.json",
+    "test": "node tools/test-merge.mjs"
+  },
+  "dependencies": {
+    "playwright": "1.66.0"
+  }
+}
