@@ -1,0 +1,79 @@
+name: Update station data
+
+on:
+  schedule:
+    - cron: '*/15 * * * *'      # every 15 min (GitHub may start runs a few minutes late)
+  workflow_dispatch:            # "Run workflow" button
+  push:
+    branches: [main]
+
+permissions:
+  contents: write               # save history to the "data" branch
+  pages: write                  # publish the site
+  id-token: write
+
+concurrency:
+  group: station-update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    # Default: GitHub's cloud runner. If NCM blocks it, set repo variable
+    # RUNNER_LABEL = self-hosted and run a runner on a PC in the UAE (see README).
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
+    timeout-minutes: 12
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Load saved history
+        shell: bash
+        run: |
+          if git fetch --depth=1 origin data:refs/remotes/origin/data 2>/dev/null; then
+            git show origin/data:data.json > site-data.json
+            echo "History loaded ($(wc -c < site-data.json) bytes)"
+          else
+            cp data/seed.json site-data.json
+            echo "First run: starting from seed"
+          fi
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install
+        shell: bash
+        run: |
+          npm install --no-audit --no-fund
+          if [ "$RUNNER_OS" = "Linux" ]; then npx playwright install --with-deps chromium; else npx playwright install chromium; fi
+
+      - name: Collect from NCM
+        shell: bash
+        run: node collector/collect.mjs site-data.json
+
+      - name: Save history
+        shell: bash
+        run: |
+          set -e
+          D="$RUNNER_TEMP/databranch"; rm -rf "$D"; mkdir -p "$D"; cd "$D"
+          git init -q -b data
+          cp "$GITHUB_WORKSPACE/site-data.json" data.json
+          git -c user.name="station-bot" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" add data.json
+          git -c user.name="station-bot" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -qm "data $(date -u +%Y-%m-%dT%H:%MZ)"
+          git push -qf "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" data
+
+      - name: Build site
+        shell: bash
+        run: |
+          mkdir -p _site/data
+          cp index.html manifest.webmanifest sw.js icon-192.png icon-512.png icon.svg _site/
+          cp site-data.json _site/data/data.json
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deploy
+        uses: actions/deploy-pages@v4
